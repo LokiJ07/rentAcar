@@ -27,53 +27,7 @@ $featured_cars = $stmt->fetchAll();
 </head>
 <body class="bg-gray-50">
     <!-- Navigation -->
-    <nav class="bg-blue-900 text-white shadow-lg sticky top-0 z-50">
-        <div class="container mx-auto px-4">
-            <div class="flex justify-between items-center py-4">
-                <a href="index.php" class="text-2xl font-bold flex items-center">
-                    <i class="fas fa-car mr-2"></i>AJ Car Rental
-                </a>
-                
-                <div class="hidden md:flex space-x-8">
-                    <a href="index.php" class="hover:text-yellow-300 transition <?php echo basename($_SERVER['SCRIPT_NAME']) == 'index.php' ? 'text-yellow-300 font-bold' : ''; ?>">Home</a>
-                    <a href="cars.php" class="hover:text-yellow-300 transition">Cars</a>
-                    
-                    <?php if(isset($_SESSION['user_id'])): ?>
-                        <?php if($_SESSION['user_role'] === 'admin'): ?>
-                            <a href="admin/dashboard.php" class="hover:text-yellow-300 transition">Admin Panel</a>
-                        <?php else: ?>
-                            <a href="user/dashboard.php" class="hover:text-yellow-300 transition">Dashboard</a>
-                            <a href="user/my_bookings.php" class="hover:text-yellow-300 transition">My Bookings</a>
-                        <?php endif; ?>
-                    <?php endif; ?>
-                </div>
-                
-                <div class="flex items-center space-x-4">
-                    <?php if(isset($_SESSION['user_id'])): ?>
-                        <div class="relative group">
-                            <button class="flex items-center space-x-2 hover:text-yellow-300 transition">
-                                <i class="fas fa-user-circle text-xl"></i>
-                                <span><?php echo htmlspecialchars($_SESSION['username']); ?></span>
-                            </button>
-                            <div class="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg py-2 hidden group-hover:block">
-                                <?php if($_SESSION['user_role'] === 'admin'): ?>
-                                    <a href="admin/dashboard.php" class="block px-4 py-2 text-gray-800 hover:bg-blue-50">Dashboard</a>
-                                <?php else: ?>
-                                    <a href="user/dashboard.php" class="block px-4 py-2 text-gray-800 hover:bg-blue-50">Dashboard</a>
-                                    <a href="user/my_bookings.php" class="block px-4 py-2 text-gray-800 hover:bg-blue-50">My Bookings</a>
-                                <?php endif; ?>
-                                <div class="border-t my-2"></div>
-                                <a href="logout.php" class="block px-4 py-2 text-gray-800 hover:bg-red-50">Logout</a>
-                            </div>
-                        </div>
-                    <?php else: ?>
-                        <a href="login.php" class="hover:text-yellow-300 transition">Login</a>
-                        <a href="register.php" class="bg-yellow-500 text-blue-900 px-4 py-2 rounded-lg hover:bg-yellow-400 transition font-semibold">Register</a>
-                    <?php endif; ?>
-                </div>
-            </div>
-        </div>
-    </nav>
+    <?php include 'includes/header.php'; ?>
 
     <!-- Hero Section - EXACTLY as you described -->
     <div class="hero-pattern text-white py-20">

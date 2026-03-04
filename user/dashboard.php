@@ -244,7 +244,7 @@ $next_booking = reset($upcoming);
                 <div>
                     <h4 class="font-bold text-gray-800 mb-2">Cancellation Policy</h4>
                     <p class="text-gray-600 mb-3">Free cancellation up to 24 hours before pick-up.</p>
-                    <a href="#" class="text-blue-900 font-medium hover:text-blue-700">
+                    <a href="../cancellation_policy.php" class="text-blue-900 font-medium hover:text-blue-700">
                         View Policy <i class="fas fa-arrow-right ml-1"></i>
                     </a>
                 </div>
