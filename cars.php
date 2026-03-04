@@ -7,8 +7,8 @@ $start_date = isset($_GET['start_date']) ? $_GET['start_date'] : '';
 $end_date = isset($_GET['end_date']) ? $_GET['end_date'] : '';
 $transmission = isset($_GET['transmission']) ? $_GET['transmission'] : '';
 
-// Build query
-$query = "SELECT * FROM cars WHERE status = 'available'";
+// Base query - show all active cars regardless of status
+$query = "SELECT * FROM cars WHERE 1=1";
 $params = [];
 
 if (!empty($search)) {
@@ -26,60 +26,105 @@ $query .= " ORDER BY brand, model";
 
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
-$cars = $stmt->fetchAll();
+$all_cars = $stmt->fetchAll();
 
-// Get unique brands for filter (optional)
-$brands = $pdo->query("SELECT DISTINCT brand FROM cars WHERE status = 'available' ORDER BY brand")->fetchAll(PDO::FETCH_COLUMN);
+// Filter cars based on date availability if dates are provided
+$available_cars = [];
+$unavailable_cars = [];
+
+if (!empty($start_date) && !empty($end_date)) {
+    foreach ($all_cars as $car) {
+        // Check if car is available for selected dates
+        $stmt = $pdo->prepare("
+            SELECT COUNT(*) FROM bookings 
+            WHERE car_id = ? 
+            AND status IN ('approved', 'pending')
+            AND (
+                (start_date <= ? AND end_date >= ?) OR
+                (start_date <= ? AND end_date >= ?) OR
+                (start_date >= ? AND end_date <= ?)
+            )
+        ");
+        $stmt->execute([
+            $car['id'], 
+            $start_date, $start_date, 
+            $end_date, $end_date, 
+            $start_date, $end_date
+        ]);
+        $conflict_count = $stmt->fetchColumn();
+        
+        if ($conflict_count == 0) {
+            $available_cars[] = $car;
+        } else {
+            $unavailable_cars[] = $car;
+        }
+    }
+} else {
+    // If no dates selected, show all cars but mark availability
+    foreach ($all_cars as $car) {
+        // Check if car has any active bookings
+        $stmt = $pdo->prepare("
+            SELECT COUNT(*) FROM bookings 
+            WHERE car_id = ? 
+            AND status IN ('approved', 'pending')
+            AND end_date >= CURDATE()
+        ");
+        $stmt->execute([$car['id']]);
+        $active_bookings = $stmt->fetchColumn();
+        
+        if ($active_bookings == 0) {
+            $car['availability'] = 'available';
+            $available_cars[] = $car;
+        } else {
+            $car['availability'] = 'partially_available';
+            $available_cars[] = $car; // Still show but with note
+        }
+    }
+}
+
+// Merge arrays for display (available first, then unavailable)
+$cars = array_merge($available_cars, $unavailable_cars);
 ?>
 <?php include 'includes/header.php'; ?>
 
-<!-- Page Header with Hero Style -->
-<div class="bg-blue-900 text-white py-12 mb-8">
+<!-- Page Header -->
+<div class="bg-blue-900 text-white py-8 mb-8">
     <div class="container mx-auto px-4">
-        <h1 class="text-4xl font-bold mb-2">Available Cars</h1>
-        <p class="text-xl text-blue-200">Choose from our wide selection of quality vehicles</p>
+        <h1 class="text-3xl font-bold mb-2">Available Cars</h1>
+        <p class="text-blue-200">Find your perfect vehicle for any date</p>
     </div>
 </div>
 
-<div class="container mx-auto px-4 py-8">
-    <!-- Search and Filter Section -->
+<div class="container mx-auto px-4 py-4">
+    <!-- Search Form -->
     <div class="bg-white rounded-lg shadow-md p-6 mb-8">
-        <h2 class="text-xl font-bold mb-4 text-blue-900">Find Your Perfect Car</h2>
         <form method="GET" action="" class="space-y-4">
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-                <div class="lg:col-span-2">
-                    <label class="block text-gray-700 text-sm font-bold mb-2">
-                        <i class="fas fa-search text-blue-600 mr-1"></i>Search
-                    </label>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div class="md:col-span-1">
+                    <label class="block text-gray-700 font-medium mb-2">Search</label>
                     <input type="text" name="search" value="<?php echo htmlspecialchars($search); ?>" 
                            placeholder="Brand or model..." 
                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400">
                 </div>
                 
                 <div>
-                    <label class="block text-gray-700 text-sm font-bold mb-2">
-                        <i class="fas fa-cog text-blue-600 mr-1"></i>Transmission
-                    </label>
+                    <label class="block text-gray-700 font-medium mb-2">Transmission</label>
                     <select name="transmission" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400">
-                        <option value="">All Types</option>
+                        <option value="">All</option>
                         <option value="Manual" <?php echo $transmission == 'Manual' ? 'selected' : ''; ?>>Manual</option>
                         <option value="Automatic" <?php echo $transmission == 'Automatic' ? 'selected' : ''; ?>>Automatic</option>
                     </select>
                 </div>
                 
                 <div>
-                    <label class="block text-gray-700 text-sm font-bold mb-2">
-                        <i class="fas fa-calendar-alt text-blue-600 mr-1"></i>Start Date
-                    </label>
+                    <label class="block text-gray-700 font-medium mb-2">Start Date</label>
                     <input type="date" name="start_date" value="<?php echo $start_date; ?>" 
                            min="<?php echo date('Y-m-d'); ?>"
                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400">
                 </div>
                 
                 <div>
-                    <label class="block text-gray-700 text-sm font-bold mb-2">
-                        <i class="fas fa-calendar-alt text-blue-600 mr-1"></i>End Date
-                    </label>
+                    <label class="block text-gray-700 font-medium mb-2">End Date</label>
                     <input type="date" name="end_date" value="<?php echo $end_date; ?>" 
                            min="<?php echo date('Y-m-d', strtotime('+1 day')); ?>"
                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400">
@@ -87,87 +132,139 @@ $brands = $pdo->query("SELECT DISTINCT brand FROM cars WHERE status = 'available
             </div>
             
             <div class="flex justify-end">
-                <button type="submit" 
-                        class="bg-yellow-500 text-blue-900 font-bold px-8 py-2 rounded-lg hover:bg-yellow-400 transition">
-                    <i class="fas fa-search mr-2"></i>Search Cars
+                <button type="submit" class="bg-yellow-500 text-blue-900 px-6 py-2 rounded-lg hover:bg-yellow-400 transition font-medium">
+                    <i class="fas fa-search mr-2"></i>Search Available Cars
                 </button>
             </div>
         </form>
     </div>
 
-    <!-- Results Count -->
-    <div class="flex justify-between items-center mb-6">
+    <!-- Results Info -->
+    <div class="flex justify-between items-center mb-4">
         <p class="text-gray-600">
-            <span class="font-bold text-blue-900"><?php echo count($cars); ?></span> cars available
+            <?php if (!empty($start_date) && !empty($end_date)): ?>
+                Showing cars available from <?php echo date('M d, Y', strtotime($start_date)); ?> to <?php echo date('M d, Y', strtotime($end_date)); ?>
+                <span class="ml-2 bg-green-100 text-green-800 px-2 py-1 rounded-full text-sm">
+                    <?php echo count($available_cars); ?> available
+                </span>
+                <?php if (count($unavailable_cars) > 0): ?>
+                    <span class="ml-2 bg-red-100 text-red-800 px-2 py-1 rounded-full text-sm">
+                        <?php echo count($unavailable_cars); ?> booked
+                    </span>
+                <?php endif; ?>
+            <?php else: ?>
+                Showing all cars. Select dates to check availability.
+            <?php endif; ?>
         </p>
-        <div class="flex space-x-2">
-            <button onclick="toggleView('grid')" class="p-2 bg-gray-200 rounded hover:bg-gray-300 transition" id="gridViewBtn">
-                <i class="fas fa-th-large"></i>
-            </button>
-            <button onclick="toggleView('list')" class="p-2 bg-gray-200 rounded hover:bg-gray-300 transition" id="listViewBtn">
-                <i class="fas fa-list"></i>
-            </button>
-        </div>
     </div>
 
-    <!-- Cars Grid/List View -->
-    <?php if(empty($cars)): ?>
-        <div class="bg-white rounded-lg shadow-md p-12 text-center">
-            <i class="fas fa-car text-6xl text-gray-400 mb-4"></i>
-            <h3 class="text-xl font-bold text-gray-600 mb-2">No Cars Available</h3>
-            <p class="text-gray-500 mb-6">Try adjusting your search filters or check back later.</p>
-            <a href="cars.php" class="inline-block bg-blue-900 text-white px-6 py-3 rounded-lg hover:bg-blue-800 transition">
-                Clear Filters
-            </a>
-        </div>
-    <?php else: ?>
-        <!-- Grid View -->
-        <div id="gridView" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <?php foreach($cars as $car): ?>
-            <div class="bg-white rounded-lg shadow-md overflow-hidden hover:shadow-xl transition group">
+    <!-- Cars Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <?php if(empty($cars)): ?>
+            <div class="col-span-3 text-center py-12">
+                <i class="fas fa-car text-6xl text-gray-400 mb-4"></i>
+                <p class="text-gray-500 text-xl">No cars found matching your criteria.</p>
+            </div>
+        <?php else: ?>
+            <?php foreach($cars as $car): 
+                // Check availability for display
+                $is_available_for_dates = true;
+                $conflict_dates = [];
+                
+                if (!empty($start_date) && !empty($end_date)) {
+                    $stmt = $pdo->prepare("
+                        SELECT start_date, end_date FROM bookings 
+                        WHERE car_id = ? 
+                        AND status IN ('approved', 'pending')
+                        AND (
+                            (start_date <= ? AND end_date >= ?) OR
+                            (start_date <= ? AND end_date >= ?) OR
+                            (start_date >= ? AND end_date <= ?)
+                        )
+                    ");
+                    $stmt->execute([
+                        $car['id'], 
+                        $start_date, $start_date, 
+                        $end_date, $end_date, 
+                        $start_date, $end_date
+                    ]);
+                    $conflicts = $stmt->fetchAll();
+                    $is_available_for_dates = empty($conflicts);
+                    
+                    foreach ($conflicts as $conflict) {
+                        $conflict_dates[] = date('M d', strtotime($conflict['start_date'])) . ' - ' . date('M d', strtotime($conflict['end_date']));
+                    }
+                }
+            ?>
+            <div class="bg-white rounded-lg shadow-md overflow-hidden hover:shadow-xl transition <?php echo !$is_available_for_dates ? 'opacity-75' : ''; ?>">
                 <div class="relative">
                     <img src="<?php echo $car['image_url']; ?>" alt="<?php echo $car['brand'] . ' ' . $car['model']; ?>" 
-                         class="w-full h-48 object-cover group-hover:scale-105 transition duration-300">
-                    <div class="absolute top-2 right-2 bg-blue-900 text-white px-2 py-1 rounded text-sm">
-                        $<?php echo $car['price_per_day']; ?>/day
-                    </div>
+                         class="w-full h-48 object-cover">
+                    <?php if(!$is_available_for_dates && !empty($start_date)): ?>
+                        <div class="absolute top-2 right-2 bg-red-600 text-white px-3 py-1 rounded-full text-sm font-semibold">
+                            Booked for these dates
+                        </div>
+                    <?php elseif($car['status'] === 'rented' && empty($start_date)): ?>
+                        <div class="absolute top-2 right-2 bg-yellow-500 text-blue-900 px-3 py-1 rounded-full text-sm font-semibold">
+                            Currently Rented
+                        </div>
+                    <?php else: ?>
+                        <div class="absolute top-2 right-2 bg-green-600 text-white px-3 py-1 rounded-full text-sm font-semibold">
+                            Available
+                        </div>
+                    <?php endif; ?>
                 </div>
+                
                 <div class="p-4">
-                    <h3 class="text-xl font-bold text-blue-900 mb-2"><?php echo $car['brand'] . ' ' . $car['model']; ?></h3>
+                    <h3 class="text-xl font-bold text-blue-900"><?php echo $car['brand'] . ' ' . $car['model']; ?></h3>
                     
-                    <div class="grid grid-cols-2 gap-2 mb-4">
+                    <div class="grid grid-cols-2 gap-2 mt-2">
                         <div class="flex items-center text-gray-600 text-sm">
-                            <i class="fas fa-calendar text-blue-600 mr-2"></i>
+                            <i class="fas fa-calendar text-blue-600 w-4 mr-1"></i>
                             <span><?php echo $car['year']; ?></span>
                         </div>
                         <div class="flex items-center text-gray-600 text-sm">
-                            <i class="fas fa-cog text-blue-600 mr-2"></i>
+                            <i class="fas fa-cog text-blue-600 w-4 mr-1"></i>
                             <span><?php echo $car['transmission']; ?></span>
                         </div>
                         <div class="flex items-center text-gray-600 text-sm">
-                            <i class="fas fa-user text-blue-600 mr-2"></i>
+                            <i class="fas fa-user text-blue-600 w-4 mr-1"></i>
                             <span><?php echo $car['seats']; ?> seats</span>
                         </div>
                         <div class="flex items-center text-gray-600 text-sm">
-                            <i class="fas fa-gas-pump text-blue-600 mr-2"></i>
+                            <i class="fas fa-gas-pump text-blue-600 w-4 mr-1"></i>
                             <span><?php echo $car['fuel_type']; ?></span>
                         </div>
                     </div>
                     
-                    <div class="flex justify-between items-center pt-4 border-t">
-                        <span class="text-sm text-gray-500">
-                            <i class="fas fa-id-card text-blue-600 mr-1"></i>
-                            <?php echo $car['license_plate']; ?>
-                        </span>
+                    <?php if(!empty($conflict_dates)): ?>
+                        <div class="mt-2 bg-red-50 p-2 rounded-lg">
+                            <p class="text-xs text-red-600">
+                                <i class="fas fa-info-circle mr-1"></i>
+                                Booked: <?php echo implode(', ', $conflict_dates); ?>
+                            </p>
+                        </div>
+                    <?php endif; ?>
+                    
+                    <div class="flex justify-between items-center mt-4 pt-4 border-t">
+                        <div>
+                            <span class="text-2xl font-bold text-blue-900">₱<?php echo number_format($car['price_per_day'], 2); ?></span>
+                            <span class="text-sm text-gray-500">/day</span>
+                        </div>
                         
                         <?php if(isset($_SESSION['user_id']) && $_SESSION['user_role'] === 'user'): ?>
-                            <a href="user/book_car.php?id=<?php echo $car['id']; ?>" 
-                               class="bg-yellow-500 text-blue-900 px-4 py-2 rounded-lg hover:bg-yellow-400 transition font-semibold">
-                                Rent Now
-                            </a>
+                            <?php if($is_available_for_dates || empty($start_date)): ?>
+                                <a href="user/book_car.php?id=<?php echo $car['id']; ?><?php echo !empty($start_date) ? '&start_date='.$start_date.'&end_date='.$end_date : ''; ?>" 
+                                   class="bg-yellow-500 text-blue-900 px-4 py-2 rounded-lg hover:bg-yellow-400 transition font-medium">
+                                    Rent Now
+                                </a>
+                            <?php else: ?>
+                                <button disabled class="bg-gray-400 text-white px-4 py-2 rounded-lg cursor-not-allowed">
+                                    Not Available
+                                </button>
+                            <?php endif; ?>
                         <?php else: ?>
-                            <a href="login.php" 
-                               class="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition">
+                            <a href="login.php" class="bg-blue-900 text-white px-4 py-2 rounded-lg hover:bg-blue-800 transition">
                                 Login to Rent
                             </a>
                         <?php endif; ?>
@@ -175,106 +272,22 @@ $brands = $pdo->query("SELECT DISTINCT brand FROM cars WHERE status = 'available
                 </div>
             </div>
             <?php endforeach; ?>
-        </div>
-
-        <!-- List View (Hidden by default) -->
-        <div id="listView" class="hidden space-y-4">
-            <?php foreach($cars as $car): ?>
-            <div class="bg-white rounded-lg shadow-md overflow-hidden hover:shadow-xl transition">
-                <div class="flex flex-col md:flex-row">
-                    <div class="md:w-64 h-48 md:h-auto">
-                        <img src="<?php echo $car['image_url']; ?>" alt="<?php echo $car['brand'] . ' ' . $car['model']; ?>" 
-                             class="w-full h-full object-cover">
-                    </div>
-                    <div class="flex-1 p-6">
-                        <div class="flex justify-between items-start mb-4">
-                            <div>
-                                <h3 class="text-2xl font-bold text-blue-900"><?php echo $car['brand'] . ' ' . $car['model']; ?></h3>
-                                <p class="text-gray-600"><?php echo $car['year']; ?> • <?php echo $car['license_plate']; ?></p>
-                            </div>
-                            <div class="text-right">
-                                <span class="text-3xl font-bold text-blue-900">$<?php echo $car['price_per_day']; ?></span>
-                                <span class="text-gray-500">/day</span>
-                            </div>
-                        </div>
-                        
-                        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-                            <div class="flex items-center text-gray-600">
-                                <i class="fas fa-cog text-blue-600 w-6"></i>
-                                <span><?php echo $car['transmission']; ?></span>
-                            </div>
-                            <div class="flex items-center text-gray-600">
-                                <i class="fas fa-user text-blue-600 w-6"></i>
-                                <span><?php echo $car['seats']; ?> seats</span>
-                            </div>
-                            <div class="flex items-center text-gray-600">
-                                <i class="fas fa-gas-pump text-blue-600 w-6"></i>
-                                <span><?php echo $car['fuel_type']; ?></span>
-                            </div>
-                        </div>
-                        
-                        <div class="flex justify-end">
-                            <?php if(isset($_SESSION['user_id']) && $_SESSION['user_role'] === 'user'): ?>
-                                <a href="user/book_car.php?id=<?php echo $car['id']; ?>" 
-                                   class="bg-yellow-500 text-blue-900 px-6 py-2 rounded-lg hover:bg-yellow-400 transition font-semibold">
-                                    <i class="fas fa-calendar-check mr-2"></i>Rent Now
-                                </a>
-                            <?php else: ?>
-                                <a href="login.php" 
-                                   class="bg-gray-600 text-white px-6 py-2 rounded-lg hover:bg-gray-700 transition">
-                                    <i class="fas fa-sign-in-alt mr-2"></i>Login to Rent
-                                </a>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <?php endforeach; ?>
-        </div>
-    <?php endif; ?>
-</div>
-
-<!-- Quick Contact Banner -->
-<div class="bg-blue-900 text-white py-8 mt-12">
-    <div class="container mx-auto px-4 text-center">
-        <h2 class="text-2xl font-bold mb-4">Need Help Choosing?</h2>
-        <p class="text-lg mb-4">Contact us for personalized recommendations!</p>
-        <div class="flex justify-center space-x-6">
-            <div class="flex items-center">
-                <i class="fas fa-phone-alt text-yellow-400 mr-2"></i>
-                <span>09557159468</span>
-            </div>
-            <div class="flex items-center">
-                <i class="fas fa-envelope text-yellow-400 mr-2"></i>
-                <span>AJCARRENTAL25@GMAIL.COM</span>
-            </div>
-        </div>
+        <?php endif; ?>
+    </div>
+    
+    <!-- Availability Note -->
+    <div class="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-4">
+        <h4 class="font-bold text-blue-900 mb-2 flex items-center">
+            <i class="fas fa-info-circle mr-2"></i>
+            About Availability
+        </h4>
+        <p class="text-sm text-blue-800">
+            • Cars marked as "Currently Rented" may still be available for future dates.<br>
+            • Select your desired dates to see real-time availability.<br>
+            • You can book a car even if it's currently rented, as long as it's free on your chosen dates.<br>
+            • All bookings are subject to admin approval.
+        </p>
     </div>
 </div>
-
-<script>
-function toggleView(view) {
-    const gridView = document.getElementById('gridView');
-    const listView = document.getElementById('listView');
-    const gridBtn = document.getElementById('gridViewBtn');
-    const listBtn = document.getElementById('listViewBtn');
-    
-    if (view === 'grid') {
-        gridView.classList.remove('hidden');
-        listView.classList.add('hidden');
-        gridBtn.classList.add('bg-blue-900', 'text-white');
-        gridBtn.classList.remove('bg-gray-200', 'hover:bg-gray-300');
-        listBtn.classList.remove('bg-blue-900', 'text-white');
-        listBtn.classList.add('bg-gray-200', 'hover:bg-gray-300');
-    } else {
-        gridView.classList.add('hidden');
-        listView.classList.remove('hidden');
-        listBtn.classList.add('bg-blue-900', 'text-white');
-        listBtn.classList.remove('bg-gray-200', 'hover:bg-gray-300');
-        gridBtn.classList.remove('bg-blue-900', 'text-white');
-        gridBtn.classList.add('bg-gray-200', 'hover:bg-gray-300');
-    }
-}
-</script>
 
 <?php include 'includes/footer.php'; ?>
