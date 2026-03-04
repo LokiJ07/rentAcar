@@ -65,7 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $period_start = new DateTime($period['start']);
             $period_end = new DateTime($period['end']);
             
-            // Check for overlap
+            // Check for overlap - FIXED: Proper date range overlap check
             if ($start <= $period_end && $end >= $period_start) {
                 $available = false;
                 $conflict_message = "Car is booked from " . 
@@ -276,11 +276,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 const bookedPeriods = <?php echo json_encode($booked_periods); ?>;
 const pricePerDay = <?php echo $car['price_per_day']; ?>;
 
-function checkDateAvailability(date) {
-    const checkDate = new Date(date);
+// Helper function to compare dates without time
+function parseDate(dateStr) {
+    const parts = dateStr.split('-');
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+function checkDateAvailability(dateStr) {
+    const checkDate = parseDate(dateStr);
+    
     for (let period of bookedPeriods) {
-        const start = new Date(period.start);
-        const end = new Date(period.end);
+        const start = parseDate(period.start);
+        const end = parseDate(period.end);
+        
+        // Check if date is within booked range (inclusive)
         if (checkDate >= start && checkDate <= end) {
             return false;
         }
@@ -293,9 +302,11 @@ function calculateTotal() {
     const endDate = document.getElementById('end_date').value;
     
     if (startDate && endDate) {
-        const start = new Date(startDate);
-        const end = new Date(endDate);
-        const diffTime = Math.abs(end - start);
+        const start = parseDate(startDate);
+        const end = parseDate(endDate);
+        
+        // Calculate days difference correctly
+        const diffTime = end.getTime() - start.getTime();
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         
         if (diffDays > 0) {
@@ -304,11 +315,17 @@ function calculateTotal() {
             let currentDate = new Date(start);
             
             while (currentDate <= end) {
-                const dateStr = currentDate.toISOString().split('T')[0];
+                const year = currentDate.getFullYear();
+                const month = String(currentDate.getMonth() + 1).padStart(2, '0');
+                const day = String(currentDate.getDate()).padStart(2, '0');
+                const dateStr = `${year}-${month}-${day}`;
+                
                 if (!checkDateAvailability(dateStr)) {
                     available = false;
                     break;
                 }
+                
+                // Move to next day
                 currentDate.setDate(currentDate.getDate() + 1);
             }
             
@@ -322,6 +339,8 @@ function calculateTotal() {
                 alert('Selected dates include booked periods. Please choose different dates.');
                 document.getElementById('end_date').value = '';
             }
+        } else {
+            document.getElementById('priceSummary').classList.add('hidden');
         }
     }
 }
@@ -331,16 +350,23 @@ document.getElementById('end_date').addEventListener('change', calculateTotal);
 
 // Set min end date based on start date
 document.getElementById('start_date').addEventListener('change', function() {
-    const start = new Date(this.value);
+    const start = parseDate(this.value);
     start.setDate(start.getDate() + 1);
-    const minEndDate = start.toISOString().split('T')[0];
+    
+    const year = start.getFullYear();
+    const month = String(start.getMonth() + 1).padStart(2, '0');
+    const day = String(start.getDate()).padStart(2, '0');
+    const minEndDate = `${year}-${month}-${day}`;
+    
     document.getElementById('end_date').min = minEndDate;
     
     // Clear end date if it's before new min
-    if (document.getElementById('end_date').value && 
-        new Date(document.getElementById('end_date').value) < start) {
-        document.getElementById('end_date').value = '';
-        document.getElementById('priceSummary').classList.add('hidden');
+    if (document.getElementById('end_date').value) {
+        const currentEnd = parseDate(document.getElementById('end_date').value);
+        if (currentEnd < start) {
+            document.getElementById('end_date').value = '';
+            document.getElementById('priceSummary').classList.add('hidden');
+        }
     }
 });
 
