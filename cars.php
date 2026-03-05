@@ -6,6 +6,7 @@ $search = isset($_GET['search']) ? $_GET['search'] : '';
 $start_date = isset($_GET['start_date']) ? $_GET['start_date'] : '';
 $end_date = isset($_GET['end_date']) ? $_GET['end_date'] : '';
 $transmission = isset($_GET['transmission']) ? $_GET['transmission'] : '';
+$check_availability = isset($_GET['check_availability']) ? true : false;
 
 // Base query - show all active cars regardless of status
 $query = "SELECT * FROM cars WHERE 1=1";
@@ -60,8 +61,47 @@ if (!empty($start_date) && !empty($end_date)) {
         }
     }
 } else {
-    // If no dates selected, show all cars but mark availability
+    // If no dates selected, show all cars but add availability info
     foreach ($all_cars as $car) {
+        // Get next available date if car is currently rented
+        if ($car['status'] === 'rented') {
+            $stmt = $pdo->prepare("
+                SELECT end_date FROM bookings 
+                WHERE car_id = ? 
+                AND status = 'approved'
+                AND start_date <= CURDATE() 
+                AND end_date >= CURDATE()
+                ORDER BY end_date ASC
+                LIMIT 1
+            ");
+            $stmt->execute([$car['id']]);
+            $current_booking = $stmt->fetch();
+            
+            if ($current_booking) {
+                $next_available = new DateTime($current_booking['end_date']);
+                $next_available->modify('+1 day');
+                $car['next_available'] = $next_available->format('M d, Y');
+            } else {
+                // Check for future bookings
+                $stmt = $pdo->prepare("
+                    SELECT MIN(start_date) as next_start FROM bookings 
+                    WHERE car_id = ? 
+                    AND status IN ('approved', 'pending')
+                    AND start_date > CURDATE()
+                ");
+                $stmt->execute([$car['id']]);
+                $future_booking = $stmt->fetch();
+                
+                if ($future_booking && $future_booking['next_start']) {
+                    $car['next_available'] = 'After ' . date('M d, Y', strtotime($future_booking['next_start']));
+                } else {
+                    $car['next_available'] = 'Now';
+                }
+            }
+        } else {
+            $car['next_available'] = 'Now';
+        }
+        
         // Check if car has any active bookings
         $stmt = $pdo->prepare("
             SELECT COUNT(*) FROM bookings 
@@ -74,11 +114,11 @@ if (!empty($start_date) && !empty($end_date)) {
         
         if ($active_bookings == 0) {
             $car['availability'] = 'available';
-            $available_cars[] = $car;
         } else {
             $car['availability'] = 'partially_available';
-            $available_cars[] = $car; // Still show but with note
         }
+        
+        $available_cars[] = $car;
     }
 }
 
@@ -99,8 +139,8 @@ $cars = array_merge($available_cars, $unavailable_cars);
     <!-- Search Form -->
     <div class="bg-white rounded-lg shadow-md p-6 mb-8">
         <form method="GET" action="" class="space-y-4">
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div class="md:col-span-1">
+            <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
+                <div>
                     <label class="block text-gray-700 font-medium mb-2">Search</label>
                     <input type="text" name="search" value="<?php echo htmlspecialchars($search); ?>" 
                            placeholder="Brand or model..." 
@@ -118,23 +158,33 @@ $cars = array_merge($available_cars, $unavailable_cars);
                 
                 <div>
                     <label class="block text-gray-700 font-medium mb-2">Start Date</label>
-                    <input type="date" name="start_date" value="<?php echo $start_date; ?>" 
+                    <input type="date" name="start_date" id="start_date" value="<?php echo $start_date; ?>" 
                            min="<?php echo date('Y-m-d'); ?>"
                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400">
                 </div>
                 
                 <div>
                     <label class="block text-gray-700 font-medium mb-2">End Date</label>
-                    <input type="date" name="end_date" value="<?php echo $end_date; ?>" 
+                    <input type="date" name="end_date" id="end_date" value="<?php echo $end_date; ?>" 
                            min="<?php echo date('Y-m-d', strtotime('+1 day')); ?>"
                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400">
                 </div>
+                
+                <div class="flex items-end">
+                    <button type="submit" name="check_availability" value="1" 
+                            class="w-full bg-yellow-500 text-blue-900 px-4 py-2 rounded-lg hover:bg-yellow-400 transition font-medium flex items-center justify-center">
+                        <i class="fas fa-search mr-2"></i>Check Availability
+                    </button>
+                </div>
             </div>
             
-            <div class="flex justify-end">
-                <button type="submit" class="bg-yellow-500 text-blue-900 px-6 py-2 rounded-lg hover:bg-yellow-400 transition font-medium">
-                    <i class="fas fa-search mr-2"></i>Search Available Cars
-                </button>
+            <!-- Quick Date Selectors -->
+            <div class="flex flex-wrap gap-2 pt-2">
+                <span class="text-sm text-gray-600 mr-2">Quick select:</span>
+                <button type="button" onclick="setDates('weekend')" class="text-xs bg-gray-200 px-3 py-1 rounded-full hover:bg-gray-300">This Weekend</button>
+                <button type="button" onclick="setDates('week')" class="text-xs bg-gray-200 px-3 py-1 rounded-full hover:bg-gray-300">Next Week</button>
+                <button type="button" onclick="setDates('month')" class="text-xs bg-gray-200 px-3 py-1 rounded-full hover:bg-gray-300">Next Month</button>
+                <button type="button" onclick="clearDates()" class="text-xs bg-red-100 text-red-600 px-3 py-1 rounded-full hover:bg-red-200">Clear Dates</button>
             </div>
         </form>
     </div>
@@ -143,7 +193,8 @@ $cars = array_merge($available_cars, $unavailable_cars);
     <div class="flex justify-between items-center mb-4">
         <p class="text-gray-600">
             <?php if (!empty($start_date) && !empty($end_date)): ?>
-                Showing cars available from <?php echo date('M d, Y', strtotime($start_date)); ?> to <?php echo date('M d, Y', strtotime($end_date)); ?>
+                <i class="fas fa-calendar-check text-green-600 mr-1"></i>
+                Showing cars available from <span class="font-bold"><?php echo date('M d, Y', strtotime($start_date)); ?></span> to <span class="font-bold"><?php echo date('M d, Y', strtotime($end_date)); ?></span>
                 <span class="ml-2 bg-green-100 text-green-800 px-2 py-1 rounded-full text-sm">
                     <?php echo count($available_cars); ?> available
                 </span>
@@ -153,9 +204,16 @@ $cars = array_merge($available_cars, $unavailable_cars);
                     </span>
                 <?php endif; ?>
             <?php else: ?>
-                Showing all cars. Select dates to check availability.
+                <i class="fas fa-info-circle text-blue-600 mr-1"></i>
+                Select dates above and click <span class="font-bold text-yellow-600">"Check Availability"</span> to see real-time availability.
             <?php endif; ?>
         </p>
+        
+        <?php if (!empty($start_date) && !empty($end_date)): ?>
+        <a href="cars.php" class="text-sm text-blue-600 hover:text-blue-800">
+            <i class="fas fa-times mr-1"></i>Clear Search
+        </a>
+        <?php endif; ?>
     </div>
 
     <!-- Cars Grid -->
@@ -164,12 +222,16 @@ $cars = array_merge($available_cars, $unavailable_cars);
             <div class="col-span-3 text-center py-12">
                 <i class="fas fa-car text-6xl text-gray-400 mb-4"></i>
                 <p class="text-gray-500 text-xl">No cars found matching your criteria.</p>
+                <a href="cars.php" class="mt-4 inline-block bg-blue-900 text-white px-6 py-3 rounded-lg hover:bg-blue-800">
+                    View All Cars
+                </a>
             </div>
         <?php else: ?>
             <?php foreach($cars as $car): 
                 // Check availability for display
                 $is_available_for_dates = true;
                 $conflict_dates = [];
+                $next_available_message = '';
                 
                 if (!empty($start_date) && !empty($end_date)) {
                     $stmt = $pdo->prepare("
@@ -194,15 +256,38 @@ $cars = array_merge($available_cars, $unavailable_cars);
                     foreach ($conflicts as $conflict) {
                         $conflict_dates[] = date('M d', strtotime($conflict['start_date'])) . ' - ' . date('M d', strtotime($conflict['end_date']));
                     }
+                } else {
+                    // Get next available date for display
+                    if ($car['status'] === 'rented') {
+                        $stmt = $pdo->prepare("
+                            SELECT end_date FROM bookings 
+                            WHERE car_id = ? 
+                            AND status = 'approved'
+                            AND start_date <= CURDATE() 
+                            AND end_date >= CURDATE()
+                            ORDER BY end_date ASC
+                            LIMIT 1
+                        ");
+                        $stmt->execute([$car['id']]);
+                        $current_booking = $stmt->fetch();
+                        
+                        if ($current_booking) {
+                            $next_date = new DateTime($current_booking['end_date']);
+                            $next_date->modify('+1 day');
+                            $next_available_message = "Available from " . $next_date->format('M d, Y');
+                        }
+                    }
                 }
             ?>
             <div class="bg-white rounded-lg shadow-md overflow-hidden hover:shadow-xl transition <?php echo !$is_available_for_dates ? 'opacity-75' : ''; ?>">
                 <div class="relative">
                     <img src="<?php echo $car['image_url']; ?>" alt="<?php echo $car['brand'] . ' ' . $car['model']; ?>" 
                          class="w-full h-48 object-cover">
+                    
+                    <!-- Status Badge -->
                     <?php if(!$is_available_for_dates && !empty($start_date)): ?>
                         <div class="absolute top-2 right-2 bg-red-600 text-white px-3 py-1 rounded-full text-sm font-semibold">
-                            Booked for these dates
+                            Not Available
                         </div>
                     <?php elseif($car['status'] === 'rented' && empty($start_date)): ?>
                         <div class="absolute top-2 right-2 bg-yellow-500 text-blue-900 px-3 py-1 rounded-full text-sm font-semibold">
@@ -237,12 +322,36 @@ $cars = array_merge($available_cars, $unavailable_cars);
                         </div>
                     </div>
                     
-                    <?php if(!empty($conflict_dates)): ?>
-                        <div class="mt-2 bg-red-50 p-2 rounded-lg">
-                            <p class="text-xs text-red-600">
-                                <i class="fas fa-info-circle mr-1"></i>
-                                Booked: <?php echo implode(', ', $conflict_dates); ?>
+                    <!-- Next Available Message -->
+                    <?php if(!empty($next_available_message)): ?>
+                        <div class="mt-2 bg-blue-50 p-2 rounded-lg">
+                            <p class="text-xs text-blue-600">
+                                <i class="fas fa-calendar-alt mr-1"></i>
+                                <?php echo $next_available_message; ?>
                             </p>
+                        </div>
+                    <?php endif; ?>
+                    
+                    <!-- Availability Status for Selected Dates -->
+                    <?php if(!empty($start_date) && !empty($end_date)): ?>
+                        <div class="mt-2 <?php echo $is_available_for_dates ? 'bg-green-50' : 'bg-red-50'; ?> p-2 rounded-lg">
+                            <?php if($is_available_for_dates): ?>
+                                <p class="text-xs text-green-600">
+                                    <i class="fas fa-check-circle mr-1"></i>
+                                    ✓ Available for selected dates
+                                </p>
+                            <?php else: ?>
+                                <p class="text-xs text-red-600">
+                                    <i class="fas fa-times-circle mr-1"></i>
+                                    ✗ Not available for selected dates
+                                </p>
+                                <?php if(!empty($conflict_dates)): ?>
+                                    <p class="text-xs text-red-600 mt-1">
+                                        <i class="fas fa-info-circle mr-1"></i>
+                                        Booked: <?php echo implode(', ', $conflict_dates); ?>
+                                    </p>
+                                <?php endif; ?>
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
                     
@@ -275,6 +384,50 @@ $cars = array_merge($available_cars, $unavailable_cars);
         <?php endif; ?>
     </div>
     
+    <!-- Quick Date Selection JavaScript -->
+    <script>
+    function setDates(type) {
+        const today = new Date();
+        const startDate = document.getElementById('start_date');
+        const endDate = document.getElementById('end_date');
+        
+        if (type === 'weekend') {
+            // This weekend (Friday to Sunday)
+            const friday = new Date(today);
+            friday.setDate(today.getDate() + ((5 - today.getDay() + 7) % 7));
+            const sunday = new Date(friday);
+            sunday.setDate(friday.getDate() + 2);
+            
+            startDate.value = friday.toISOString().split('T')[0];
+            endDate.value = sunday.toISOString().split('T')[0];
+        } else if (type === 'week') {
+            // Next week (7 days from now)
+            const nextWeek = new Date(today);
+            nextWeek.setDate(today.getDate() + 7);
+            const nextWeekEnd = new Date(nextWeek);
+            nextWeekEnd.setDate(nextWeek.getDate() + 3);
+            
+            startDate.value = nextWeek.toISOString().split('T')[0];
+            endDate.value = nextWeekEnd.toISOString().split('T')[0];
+        } else if (type === 'month') {
+            // Next month
+            const nextMonth = new Date(today);
+            nextMonth.setMonth(today.getMonth() + 1);
+            const nextMonthEnd = new Date(nextMonth);
+            nextMonthEnd.setDate(nextMonth.getDate() + 3);
+            
+            startDate.value = nextMonth.toISOString().split('T')[0];
+            endDate.value = nextMonthEnd.toISOString().split('T')[0];
+        }
+    }
+    
+    function clearDates() {
+        document.getElementById('start_date').value = '';
+        document.getElementById('end_date').value = '';
+        window.location.href = 'cars.php';
+    }
+    </script>
+    
     <!-- Availability Note -->
     <div class="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-4">
         <h4 class="font-bold text-blue-900 mb-2 flex items-center">
@@ -282,9 +435,10 @@ $cars = array_merge($available_cars, $unavailable_cars);
             About Availability
         </h4>
         <p class="text-sm text-blue-800">
-            • Cars marked as "Currently Rented" may still be available for future dates.<br>
-            • Select your desired dates to see real-time availability.<br>
+            • Click <span class="font-bold text-yellow-600">"Check Availability"</span> after selecting your dates to see which cars are free.<br>
+            • Cars marked as "Currently Rented" show when they'll be available again.<br>
             • You can book a car even if it's currently rented, as long as it's free on your chosen dates.<br>
+            • Green badge = Available | Yellow badge = Currently Rented | Red badge = Not Available for selected dates.<br>
             • All bookings are subject to admin approval.
         </p>
     </div>
